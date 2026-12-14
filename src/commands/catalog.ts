@@ -8,6 +8,8 @@ import { formatToolResult } from "../output.ts";
 import { endpointConstraints, readRepoBinding } from "../repo.ts";
 import type { InputRecord, ParsedFlags, Renderable, Runtime } from "../types.ts";
 
+import { applyIssueSearch, issueFilters, issueSwitches } from "./search.ts";
+
 const GLOBAL_FLAGS = new Set(["help", "full", "select", "output", "all-projects"]);
 const PROJECT_PARAMS = ["projectSlug", "projectSlugOrId", "project"];
 const BINDING_PARAMS = new Set(["organizationSlug", "regionUrl", ...PROJECT_PARAMS]);
@@ -24,6 +26,7 @@ export function catalogCommand(group: string) {
     const hint = [`Run \`sentry-axi ${group} ${action} --help\``];
     const booleans = [...spec.booleans.map(cliName), "help", "full", "all-projects"];
     const stack = spec.tool === "get_event_stacktrace";
+    if (spec.tool === "search_issues") booleans.push(...issueSwitches);
     if (stack) booleans.push("app-only");
     const parsed = parseFlags(rest, {
       boolean: booleans,
@@ -155,6 +158,15 @@ function actionHelp(group: string, action: string, spec: CatalogSpec): string {
     rows.push(["--all-projects", "search every project instead of the repository default"]);
   if (spec.binary)
     rows.push(["--output <path>", "required; file that receives the binary content"]);
+  if (spec.tool === "search_issues")
+    rows.push(
+      ["--new", "first seen within --period (defaults to 24h), newest first unless sorted"],
+      ["--most-users", "sort by affected users"],
+      ["--unhandled", "require an unhandled error"],
+      ["--release <version>", "match a release"],
+      ["--file <path>", "match a repository-relative stack filename"],
+      ["--function <name>", "match a stack function"],
+    );
   if (spec.tool === "get_event_stacktrace")
     rows.push(
       ["--app-only", "keep structured frames marked as application code"],
@@ -187,8 +199,8 @@ function actionHelp(group: string, action: string, spec: CatalogSpec): string {
       ? [
           "",
           "Investigation examples (search is shorthand for issues search)",
-          '  sentry-axi search "unresolved errors" --sort user --period 24h',
-          '  sentry-axi search "login failure" --sort new --limit 5',
+          '  sentry-axi search "is:unresolved level:error" --sort user --period 24h',
+          "  sentry-axi search --new --most-users --limit 5",
           "  sentry-axi investigate APP-123",
           '  sentry-axi issues events APP-123 --query "release:1.2.3"',
           "  sentry-axi issues stacktrace APP-123 --event-id <event-id>",
@@ -221,6 +233,8 @@ export async function buildInput(
 ): Promise<InputRecord> {
   const input: InputRecord = {};
   const allowed = new Set(spec.params.map(cliName));
+  if (spec.tool === "search_issues")
+    for (const flag of [...issueSwitches, ...Object.keys(issueFilters)]) allowed.add(flag);
   for (const key of Object.keys(parsed)) {
     if (key === "positionals" || GLOBAL_FLAGS.has(key)) continue;
     if (!allowed.has(key)) throw usage(`unknown flag: --${key}`, hint);
@@ -231,6 +245,7 @@ export async function buildInput(
     if (value !== undefined) input[param] = parseValue(param, value, spec, hint);
   }
   applyPositional(spec, parsed.positionals, input, hint);
+  if (spec.tool === "search_issues") applyIssueSearch(input, parsed, hint);
   await applyContextDefaults(spec, parsed, input, runtime, hint);
 
   if (spec.tool === "execute_sentry_tool" && typeof input.arguments === "string") {

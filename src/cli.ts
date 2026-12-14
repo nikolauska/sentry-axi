@@ -104,7 +104,7 @@ export function topHelp() {
     "     open the URL, then run `sentry-axi auth finish --code <code>`.",
     "  3. Run `sentry-axi init --organization <slug> --project <slug>` with exact slugs to save",
     "     repository defaults in .sentry-project.",
-    '  4. Start with a search or list, e.g. `sentry-axi issues search "unresolved errors"`, then',
+    "  4. Start with a search or list, e.g. `sentry-axi search --new --most-users`, then",
     "     open one result, e.g. `sentry-axi issues view <issue-id>`.",
     "",
     "Results:",

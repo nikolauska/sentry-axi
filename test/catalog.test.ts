@@ -516,3 +516,62 @@ test("stack filters fail clearly on unsupported data and reject invalid limits b
     /application markers/,
   );
 });
+
+test("issue presets compile into scoped Sentry queries without changing raw searches", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const calls: Call[] = [];
+  const runtime = fakeRuntime(cwd, calls, ["search_issues"]);
+  const cases: [string[], InputRecord][] = [
+    [["--new"], { query: "is:unresolved age:-24h", period: "24h", sort: "new" }],
+    [
+      ["--new", "--period", "7d", "--most-users"],
+      { query: "is:unresolved age:-7d", period: "7d", sort: "user" },
+    ],
+    [
+      ["--unhandled", "--release", "app@1.2+3"],
+      { query: 'is:unresolved error.unhandled:true release:"app@1.2+3"' },
+    ],
+    [
+      ["--query", "is:resolved", "--function", "refreshSession"],
+      { query: 'is:resolved stack.function:"refreshSession"' },
+    ],
+    [
+      ["login", "--file", "./src/login page.ts"],
+      { query: 'login stack.filename:"src/login page.ts"' },
+    ],
+    [["--most-users"], { sort: "user" }],
+    [["login"], { query: "login" }],
+  ];
+  for (const [args, expected] of cases) {
+    await run(["search", ...args], runtime);
+    assert.deepEqual(calls.pop(), [
+      "search_issues",
+      {
+        organizationSlug: "acme",
+        projectSlugOrId: "web",
+        regionUrl: "https://us.sentry.io",
+        ...expected,
+      },
+    ]);
+  }
+});
+
+test("rejects conflicting presets and unsafe filter values before querying", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const calls: Call[] = [];
+  const runtime = fakeRuntime(cwd, calls, []);
+  for (const args of [
+    ["--most-users", "--sort", "freq"],
+    ["--release", 'x" OR is:resolved'],
+    ["--function", ""],
+    ["--file", "../outside"],
+    ["--file", "/tmp/local"],
+    ["--file", "*.ts"],
+    ["--file", "C:\\private\\file.ts"],
+  ]) {
+    await assert.rejects(run(["issues", "search", ...args], runtime), /conflicts|invalid/);
+  }
+  assert.equal(calls.length, 0);
+});

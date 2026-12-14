@@ -85,3 +85,9 @@ Issue searches suggest up to three `investigate` commands when the returned rows
 Use `sentry-axi issues view APP-123 --select title,eventId,traceId,release` to read specific fields. The CLI recognizes nested issue and event data and explicitly labeled markdown lines. It ignores fenced code and conflicting markdown values. Missing selections report the available fields when recognized. Omit `--select` to read the original response. When an investigation identifies a trace, it suggests a scoped `traces view` command.
 
 Use `sentry-axi issues stacktrace APP-123 --app-only --frames 5 --select filename,function,lineNo` to inspect up to five application frames in server order. Both filters run locally on structured stacks. `--app-only` keeps only frames marked `inApp: true`. The output counts matching frames before the limit and reports how many input frames lacked a marker. If no markers are available, omit `--app-only`. Omit both filters to read an unstructured stack.
+
+## Narrow issue searches
+
+Run `sentry-axi search --new --most-users` to find unresolved issues first seen in the last 24 hours ranked by affected users. Change the window with `--period 7d`. Without an explicit sort, `--new` sorts by first seen. Use `--unhandled` for unhandled errors and `--release app@1.2.3` for a specific version.
+
+Use `sentry-axi search --file src/auth/session.ts --function refreshSession` to match a stack filename and function. These are literal Sentry filters. They depend on the names recorded by the SDK and can miss renamed or bundled code. No source file is read. An explicit query such as `is:resolved` replaces the default `is:unresolved` before the filters are appended.
