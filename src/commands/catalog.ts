@@ -4,6 +4,7 @@ import { parseFlags, usage } from "../args.ts";
 import { CATALOG } from "../catalog.ts";
 import type { CatalogSpec } from "../catalog.ts";
 import { callSentryTool } from "../lib/mcp-tools.ts";
+import { eventStack } from "../stack.ts";
 import { formatToolResult } from "../output.ts";
 import { endpointConstraints, readRepoBinding } from "../repo.ts";
 import type { InputRecord, ParsedFlags, Renderable, Runtime } from "../types.ts";
@@ -43,7 +44,9 @@ export function catalogCommand(group: string) {
     }
     const input = await buildInput(spec, parsed, runtime, hint);
     if (spec.tool === "search_issues" && parsed.preview) return input;
-    const result = await callSentryTool(runtime, spec.tool, input);
+    const result = stack
+      ? await eventStack(runtime, input)
+      : await callSentryTool(runtime, spec.tool, input);
     const limit = effectiveLimit(spec, input, runtime);
     const output = await formatToolResult(result, {
       command: commandText(group, action, rest),
@@ -56,6 +59,7 @@ export function catalogCommand(group: string) {
       // Sentry names every list tool find_* or search_*; only those get compact rows.
       list: /^(find|search)_/.test(spec.tool) || appOnly || frameLimit !== undefined,
       appOnly,
+      repositoryCwd: appOnly ? runtime.cwd : undefined,
       frameLimit,
       limit,
       moreCommand: spec.params.includes("limit")
@@ -181,7 +185,7 @@ function actionHelp(group: string, action: string, spec: CatalogSpec): string {
     );
   if (spec.tool === "get_event_stacktrace")
     rows.push(
-      ["--app-only", "keep structured frames marked as application code"],
+      ["--app-only", "keep Sentry application frames and unmarked frames matching tracked paths"],
       ["--frames <integer>", "keep the first N matching frames in server order"],
     );
   rows.push(

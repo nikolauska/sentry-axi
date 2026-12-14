@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { AxiError } from "axi-sdk-js";
 
 import { extractData, extractText } from "./lib/mcp-tools.ts";
+import { markRepositoryFrames } from "./stack.ts";
 import { issueFields } from "./issue.ts";
 import { usage } from "./args.ts";
 import { CATALOG } from "./catalog.ts";
@@ -26,6 +27,7 @@ for (const [group, actions] of Object.entries(CATALOG)) {
 
 interface FormatOptions {
   appOnly?: boolean;
+  repositoryCwd?: string;
   frameLimit?: number;
   issueDetails?: boolean;
   binaryRequired?: boolean;
@@ -73,7 +75,7 @@ export async function formatToolResult(
     await writeFile(options.output as string, Buffer.from(binary[0].data, "base64"));
 
   let data = extractData(result);
-  if (options.appOnly || options.frameLimit !== undefined) data = stackFrames(data, options);
+  if (options.appOnly || options.frameLimit !== undefined) data = await stackFrames(data, options);
   let detailSelection = false;
   if (options.issueDetails && options.select && !Array.isArray(data)) {
     const fields = issueFields(data);
@@ -290,7 +292,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function stackFrames(data: unknown, options: FormatOptions) {
+async function stackFrames(data: unknown, options: FormatOptions) {
   const root = isRecord(data) ? data : {};
   const thread = isRecord(root.thread) ? root.thread : {};
   const stack = isRecord(thread.stacktrace)
@@ -298,19 +300,22 @@ function stackFrames(data: unknown, options: FormatOptions) {
     : isRecord(root.stacktrace)
       ? root.stacktrace
       : root;
-  const frames = stack.frames;
+  const rawFrames = stack.frames;
   const hint = [
     "Rerun issues stacktrace without --app-only or --frames to see the original response",
   ];
-  if (!Array.isArray(frames) || !frames.every(isRecord))
+  if (!Array.isArray(rawFrames) || !rawFrames.every(isRecord))
     throw usage("Stack filters require structured frames", hint);
-  // Sentry can omit the marker. File paths alone cannot reliably identify application code.
+  const frames =
+    options.appOnly && options.repositoryCwd
+      ? await markRepositoryFrames(rawFrames, options.repositoryCwd)
+      : rawFrames;
   const unclassifiedFrames = frames.filter((frame) => typeof frame.inApp !== "boolean").length;
   if (options.appOnly && frames.length && unclassifiedFrames === frames.length)
-    throw usage("Sentry supplied no application markers for these frames", hint);
+    throw usage("No application markers or matching Git-tracked paths for these frames", hint);
   const matching = options.appOnly ? frames.filter((frame) => frame.inApp === true) : frames;
   return {
-    ...pick(root, ["issueId", "eventId", "platform"]),
+    ...pick(root, ["issueId", "eventId", "platform", "stackSource"]),
     ...(thread.id !== undefined ? { threadId: thread.id } : {}),
     ...pick(stack, ["framesOmitted"]),
     matchingFrames: matching.length,

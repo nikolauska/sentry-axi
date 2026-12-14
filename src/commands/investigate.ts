@@ -2,6 +2,7 @@ import { parseFlags, usage } from "../args.ts";
 import { CATALOG } from "../catalog.ts";
 import { issueFields } from "../issue.ts";
 import { callSentryTool, extractData } from "../lib/mcp-tools.ts";
+import { eventStack } from "../stack.ts";
 import { formatToolResult } from "../output.ts";
 import type { InputRecord, Runtime } from "../types.ts";
 import { buildInput, shellCommand } from "./catalog.ts";
@@ -30,8 +31,11 @@ export async function investigateCommand(args: string[], runtime: Runtime) {
   const options = { command, full: Boolean(flags.full) };
   async function optional(action: string, params: InputRecord) {
     try {
-      const result = await callSentryTool(runtime, CATALOG.issues[action].tool, params);
-      return await formatToolResult(result, options);
+      const evidence =
+        action === "stacktrace"
+          ? await eventStack(runtime, params, result)
+          : await callSentryTool(runtime, CATALOG.issues[action].tool, params);
+      return await formatToolResult(evidence, options);
     } catch {
       runtime.signal?.throwIfAborted();
       // Keep the successful evidence without exposing raw transport errors.

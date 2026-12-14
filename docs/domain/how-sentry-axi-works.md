@@ -84,7 +84,9 @@ Issue searches suggest up to three `investigate` commands when the returned rows
 
 Use `sentry-axi issues view APP-123 --select title,eventId,traceId,release` to read specific fields. The CLI recognizes nested issue and event data and explicitly labeled markdown lines. It ignores fenced code and conflicting markdown values. Missing selections report the available fields when recognized. Omit `--select` to read the original response. When an investigation identifies a trace, it suggests a scoped `traces view` command.
 
-Use `sentry-axi issues stacktrace APP-123 --app-only --frames 5 --select filename,function,lineNo` to inspect up to five application frames in server order. Both filters run locally on structured stacks. `--app-only` keeps only frames marked `inApp: true`. The output counts matching frames before the limit and reports how many input frames lacked a marker. If no markers are available, omit `--app-only`. Omit both filters to read an unstructured stack.
+Use `sentry-axi issues stacktrace APP-123 --app-only --frames 5 --select filename,function,lineNo` to inspect up to five application frames in server order. If Sentry reports no threads and no event stack, the CLI looks for exception frames on that exact event. It labels these with `stackSource: event.exceptions`. This costs one additional issue lookup for `issues stacktrace`. The `investigate` command reuses its issue details. An explicit `--thread` disables the fallback.
+
+Run `--app-only` in the matching repository. Sentry’s explicit `inApp` markers take priority. For unmarked frames, the CLI checks for an exact match between the repository-relative filename and a Git-tracked path. Matches carry `inAppSource: git`. No source contents are read or sent. The output counts matching frames before the limit and reports how many frames remain unclassified. Omit both filters to read an unstructured stack.
 
 ## Narrow issue searches
 

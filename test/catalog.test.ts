@@ -836,3 +836,88 @@ test("latest uses one labeled timestamp source when release dates are missing", 
     assert.match(String(result.note), /fallback/i);
   }
 });
+
+test("threadless stacks use the same event's exception frames and exact tracked paths", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  execFileSync("git", ["init", "-q"], { cwd });
+  await mkdir(join(cwd, "lib"));
+  await writeFile(join(cwd, "lib", "app.ex"), "");
+  await writeFile(join(cwd, "lib", "local.ex"), "");
+  execFileSync("git", ["add", "lib/app.ex"], { cwd });
+  const calls: Call[] = [];
+  const runtime = fakeRuntime(join(cwd, "lib"), calls, []);
+  const frames = [
+    { filename: "lib/app.ex", lineNo: 1 },
+    { filename: "lib/app.ex", lineNo: 2, inApp: false },
+    { filename: "lib/local.ex" },
+    { filename: "other/app.ex" },
+    { filename: "../lib/app.ex" },
+    { filename: "generated.ex", inApp: true },
+  ];
+  runtime.client.callTool = async (name, args) => {
+    calls.push([name, args]);
+    if (name === "get_event_stacktrace")
+      return {
+        structuredContent: {
+          eventId: "abc",
+          thread: null,
+          stacktrace: null,
+          selection: { status: "no_threads" },
+        },
+      };
+    if (name === "get_issue_details")
+      return {
+        structuredContent: { event: { id: "abc", exceptions: [{ stacktrace: { frames } }] } },
+      };
+    return { structuredContent: { values: [] } };
+  };
+  const output = (await run(
+    ["issues", "stacktrace", "APP-1", "--app-only", "--frames", "1"],
+    runtime,
+  )) as InputRecord;
+  assert.equal(output.stackSource, "event.exceptions");
+  assert.equal(output.matchingFrames, 2);
+  assert.equal(output.unclassifiedFrames, 3);
+  assert.deepEqual(output.frames, [{ ...frames[0], inApp: true, inAppSource: "git" }]);
+  assert.deepEqual(calls[1], [
+    "get_issue_details",
+    {
+      organizationSlug: "acme",
+      issueId: "APP-1",
+      regionUrl: "https://us.sentry.io",
+      eventId: "abc",
+    },
+  ]);
+  calls.length = 0;
+  const investigation = (await run(["investigate", "APP-1"], runtime)) as InputRecord;
+  assert.equal((investigation.stacktrace as InputRecord).stackSource, "event.exceptions");
+  assert.equal(calls.length, 3);
+});
+
+test("stack fallback never switches events or substitutes a requested thread", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const calls: Call[] = [];
+  const runtime = fakeRuntime(cwd, calls, []);
+  const stack = { eventId: "one", selection: { status: "no_threads" }, stacktrace: null };
+  runtime.client.callTool = async (name, args) => {
+    calls.push([name, args]);
+    return {
+      structuredContent:
+        name === "get_event_stacktrace"
+          ? stack
+          : {
+              event: {
+                id: "two",
+                exceptions: [{ stacktrace: { frames: [{ filename: "wrong" }] } }],
+              },
+            },
+    };
+  };
+  const args = ["issues", "stacktrace", "APP-1"];
+  assert.deepEqual(await run([...args, "--thread", "main"], runtime), stack);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await run(args, runtime), stack);
+  assert.equal(calls.length, 3);
+});
