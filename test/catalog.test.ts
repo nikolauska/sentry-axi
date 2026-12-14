@@ -336,3 +336,63 @@ test("investigate respects explicit event IDs, fails fast and never guesses a ma
   await assert.rejects(run(["investigate", "APP-123"], failure), /missing issue/);
   assert.equal(calls.length, 6);
 });
+
+test("search suggests up to three distinct safe investigation targets in the selected organization", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const issues = ["APP-1", "APP-1", "APP-2;exit", "APP-3", "APP-4", "APP-5"].map((shortId) => ({
+    shortId,
+  }));
+  const runtime = fakeRuntime(cwd, [], [], { structuredContent: { issues, help: ["server"] } });
+  const output = (await run(["search", "--organization", "other"], runtime)) as InputRecord;
+  assert.deepEqual(output.help, [
+    "server",
+    ...["APP-1", "APP-3", "APP-4"].map(
+      (id) => `sentry-axi investigate ${id} --organization other --region-url https://us.sentry.io`,
+    ),
+  ]);
+});
+
+test("markdown issue headings get commands without treating arbitrary prose as an issue", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const body = "## [WEB-1](https://acme.sentry.io/issues/123/)\nSee also AAA-3\n## WEB-2: Login";
+  const runtime = fakeRuntime(cwd, [], [], { content: [{ type: "text", text: body }] });
+  const result = String(await run(["search"], runtime));
+  assert.ok(result.startsWith(body));
+  assert.match(result, /investigate WEB-1 /);
+  assert.match(result, /investigate WEB-2 /);
+  assert.doesNotMatch(result, /investigate AAA-3/);
+});
+
+test("empty searches offer a wider period without changing projects or repeating the request", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  for (const result of [
+    { structuredContent: { issues: [] } },
+    { content: [{ type: "text", text: "No issues found." }] },
+  ]) {
+    const calls: Call[] = [];
+    const runtime = fakeRuntime(cwd, calls, [], result);
+    runtime.mcpUrl += "/acme/mobile";
+    const output = JSON.stringify(await run(["search", "login failed", "--period=24h"], runtime));
+    assert.match(output, /acme\/mobile/);
+    assert.match(output, /issues search 'login failed' --period 7d/);
+    assert.doesNotMatch(output, /--all-projects/);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("broadening scope is explicit and removes a conflicting project flag", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const runtime = fakeRuntime(cwd, [], [], { structuredContent: [] });
+  const result = (await run(
+    ["search", "login", "--project", "mobile", "--period", "90d"],
+    runtime,
+  )) as InputRecord;
+  assert.deepEqual(result.help, [
+    "No issues found in acme/mobile (90d). Try fewer search terms.",
+    "sentry-axi issues search login --period 90d --all-projects",
+  ]);
+});

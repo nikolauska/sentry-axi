@@ -6,7 +6,7 @@ import type { CatalogSpec } from "../catalog.ts";
 import { callSentryTool } from "../lib/mcp-tools.ts";
 import { formatToolResult } from "../output.ts";
 import { endpointConstraints, readRepoBinding } from "../repo.ts";
-import type { InputRecord, ParsedFlags, Runtime } from "../types.ts";
+import type { InputRecord, ParsedFlags, Renderable, Runtime } from "../types.ts";
 
 const GLOBAL_FLAGS = new Set(["help", "full", "select", "output", "all-projects"]);
 const PROJECT_PARAMS = ["projectSlug", "projectSlugOrId", "project"];
@@ -31,7 +31,7 @@ export function catalogCommand(group: string) {
     const input = await buildInput(spec, parsed, runtime, hint);
     const result = await callSentryTool(runtime, spec.tool, input);
     const limit = effectiveLimit(spec, input, runtime);
-    return formatToolResult(result, {
+    const output = await formatToolResult(result, {
       command: commandText(group, action, rest),
       unselectedCommand: commandText(group, action, withoutFlag(rest, "select")),
       full: Boolean(parsed.full),
@@ -49,7 +49,72 @@ export function catalogCommand(group: string) {
             `${commandText(group, action, withoutFlag(rest, "cursor"))} --cursor ${shellQuote(cursor)}`
         : undefined,
     });
+    return spec.tool === "search_issues" ? guideIssueSearch(output, input, rest, runtime) : output;
   };
+}
+
+function guideIssueSearch(
+  output: Renderable,
+  input: InputRecord,
+  args: string[],
+  runtime: Runtime,
+): Renderable {
+  const hints: string[] = [];
+  const rows = typeof output === "string" ? undefined : (output.issues ?? output.items);
+  // Only trust explicit issue fields or heading IDs. Titles can contain arbitrary user text.
+  const ids =
+    typeof output === "string"
+      ? Array.from(
+          output.matchAll(/^#{1,4} +(?:\d+\. +)?\[?([A-Z][A-Z0-9_-]*-[A-Z0-9]+)(?=\]|:| |$)/gm),
+          (match) => match[1],
+        )
+      : Array.isArray(rows)
+        ? rows.map((row) => row?.shortId ?? row?.issueId ?? row?.id)
+        : [];
+  for (const id of new Set(ids)) {
+    if (typeof id !== "string" || !/^(?:[A-Z][A-Z0-9_-]*-[A-Z0-9]+|\d+)$/.test(id)) continue;
+    hints.push(
+      shellCommand([
+        "investigate",
+        id,
+        "--organization",
+        String(input.organizationSlug),
+        ...(input.regionUrl ? ["--region-url", String(input.regionUrl)] : []),
+      ]),
+    );
+    if (hints.length === 3) break;
+  }
+  const empty =
+    typeof output === "string"
+      ? /^No issues found[.!]?$/i.test(output.trim())
+      : Array.isArray(rows) && rows.length === 0;
+  if (empty) {
+    const constraint = endpointConstraints(runtime.mcpUrl).project;
+    const project = constraint ?? input.projectSlugOrId ?? "all projects";
+    hints.push(
+      `No issues found in ${input.organizationSlug}/${project} (${input.period ?? "default period"}). Try fewer search terms.`,
+    );
+    const periods = CATALOG.issues.search.enums.period;
+    const next = input.period && periods[periods.indexOf(String(input.period)) + 1];
+    if (next && !args.includes("--"))
+      hints.push(
+        shellCommand([
+          "issues",
+          "search",
+          ...withoutFlag(args, "period"),
+          "--period",
+          String(next),
+        ]),
+      );
+    if (!constraint && input.projectSlugOrId && !args.includes("--"))
+      hints.push(
+        shellCommand(["issues", "search", ...withoutFlag(args, "project"), "--all-projects"]),
+      );
+  }
+  if (!hints.length) return output;
+  if (typeof output === "string")
+    return [output, "", "## Search suggestions", ...hints.map((hint) => `- ${hint}`)].join("\n");
+  return { ...output, help: [...(Array.isArray(output.help) ? output.help : []), ...hints] };
 }
 
 function groupHelp(group: string): string {

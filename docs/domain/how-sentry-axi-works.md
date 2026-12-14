@@ -79,3 +79,5 @@ Start with `sentry-axi search "login failure" --sort user --period 24h`. This is
 Run `sentry-axi investigate APP-123` with an issue ID to read the issue details and the distribution of releases across the issue. The command makes at most three Sentry tool calls. It requests a separate stack trace only when you pass `--event-id` or the structured details include an event ID. This keeps the stack tied to one occurrence. To choose another occurrence, run `sentry-axi issues events APP-123` and then `sentry-axi investigate APP-123 --event-id <event-id>`.
 
 If the issue lookup fails, the command stops. If an optional lookup fails, its section reports that it was unavailable and the other evidence stays visible.
+
+Issue searches suggest up to three `investigate` commands when the returned rows or markdown headings identify issues. An empty result can suggest a longer period or an explicit `--all-projects` search. The CLI never runs these suggestions automatically and omits the cross-project suggestion when the endpoint restricts access to one project.
