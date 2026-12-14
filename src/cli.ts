@@ -28,6 +28,7 @@ const SETUP_ACTIONS = ["install", "status", "remove"];
 type RuntimeCommand = (args: string[], runtime: Runtime) => Renderable | Promise<Renderable>;
 
 const COMMANDS: Record<string, RuntimeCommand> = {
+  search: (args, runtime) => catalogCommand("issues")(["search", ...args], runtime),
   auth: authCommand,
   init: initCommand,
   setup: setupCommand,
@@ -78,6 +79,7 @@ export function topHelp() {
       group,
       Object.keys(actions).join(", "),
     ]),
+    ["search", "search issues, with examples in sentry-axi search --help"],
     ["auth", "login, finish, logout, whoami"],
     ["init", "bind this Git repository to an organization and project"],
     ["setup", "hooks, hooks status, hooks remove"],

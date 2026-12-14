@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { CATALOG, MAPPED_TOOL_NAMES } from "../src/catalog.ts";
-import { main } from "../src/cli.ts";
+import { main, run } from "../src/cli.ts";
 import { catalogCommand } from "../src/commands/catalog.ts";
 import type { InputRecord, McpResult, Runtime } from "../src/types.ts";
 
@@ -258,3 +258,20 @@ function fakeRuntime(
     },
   };
 }
+
+test("search uses issue defaults and links to occurrence and log searches", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const calls: Call[] = [];
+  const runtime = fakeRuntime(cwd, calls, ["search_issues"]);
+  for (const command of [["search"], ["issues", "search"]]) {
+    const help = String(await run([...command, "--help"], runtime));
+    assert.match(help, /--sort user --period 24h/);
+    assert.match(help, /issues events/);
+    assert.match(help, /events search .*--dataset logs/);
+    await run([...command, "login failure", "--sort", "user", "--period", "24h"], runtime);
+  }
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0], calls[1]);
+  assert.equal(calls[0][1].projectSlugOrId, "web");
+});

@@ -90,6 +90,18 @@ function actionHelp(group: string, action: string, spec: CatalogSpec): string {
     ...rows.map(([flag, note]) => `  ${flag.padEnd(width)}  ${note}`.trimEnd()),
     "",
     `Sentry tool: ${spec.tool}`,
+    ...(spec.tool === "search_issues"
+      ? [
+          "",
+          "Investigation examples (search is shorthand for issues search)",
+          '  sentry-axi search "unresolved errors" --sort user --period 24h',
+          '  sentry-axi search "login failure" --sort new --limit 5',
+          "  sentry-axi issues view APP-123",
+          '  sentry-axi issues events APP-123 --query "release:1.2.3"',
+          "  sentry-axi issues stacktrace APP-123 --event-id <event-id>",
+          '  sentry-axi events search "login failure" --dataset logs --environment production',
+        ]
+      : []),
   ].join("\n");
 }
 
