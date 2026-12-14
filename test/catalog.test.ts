@@ -738,3 +738,62 @@ test("release previews require deliberate project scope and do not call Sentry",
   const scoped = (await run(args, runtime)) as InputRecord;
   assert.equal((scoped.baseline as InputRecord).projectSlugOrId, "mobile");
 });
+
+test("latest compares dated project releases in time order and discloses a partial list", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const calls: Call[] = [];
+  const runtime = fakeRuntime(cwd, calls, ["find_releases", "search_issues"]);
+  runtime.client.callTool = async (name, args) => {
+    calls.push([name, args]);
+    if (name === "find_releases")
+      return {
+        structuredContent: {
+          hasMore: true,
+          releases: [
+            { version: "b", dateReleased: "2026-02-01T00:00:00Z" },
+            { version: "draft", dateReleased: null, dateCreated: "2026-04-01T00:00:00Z" },
+            { version: "a", dateReleased: "2026-01-01T00:00:00Z" },
+            { version: "c", dateReleased: "2026-03-01T00:00:00Z" },
+          ],
+        },
+      };
+    return { structuredContent: { issues: [] } };
+  };
+  const args = ["releases", "compare", "--latest"];
+  await assert.rejects(run([...args, "--all-projects"], runtime), /project/);
+  await assert.rejects(run([...args, "a", "b"], runtime), /version/);
+  await assert.rejects(run([...args, "--preview"], runtime), /explicit/);
+  assert.equal(calls.length, 0);
+  const output = (await run(args, runtime)) as InputRecord;
+  assert.deepEqual(calls[0], [
+    "find_releases",
+    { organizationSlug: "acme", projectSlug: "web", regionUrl: "https://us.sentry.io" },
+  ]);
+  assert.deepEqual(
+    calls.slice(1).map(([, input]) => input.query),
+    ['is:unresolved release:"b"', 'is:unresolved release:"c"'],
+  );
+  assert.equal(output.releaseListTruncated, true);
+  assert.equal(output.baseline, "b");
+  assert.equal(output.current, "c");
+  assert.deepEqual(output.both, []);
+});
+
+test("latest stops before issue searches when release dates are missing or tied", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  for (const dateReleased of [null, "2026-01-01T00:00:00Z"]) {
+    const calls: Call[] = [];
+    const runtime = fakeRuntime(cwd, calls, [], {
+      structuredContent: {
+        releases: [
+          { version: "a", dateReleased },
+          { version: "b", dateReleased },
+        ],
+      },
+    });
+    await assert.rejects(run(["releases", "compare", "--latest"], runtime), /release dates/);
+    assert.equal(calls.length, 1);
+  }
+});

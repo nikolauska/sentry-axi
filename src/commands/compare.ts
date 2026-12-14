@@ -16,29 +16,35 @@ const allowed = new Set([
   "limit",
   "period",
   "preview",
+  "latest",
 ]);
 
 export async function compareReleases(args: string[], runtime: Runtime) {
   if (args.includes("--help") || args.includes("-h"))
     return [
       "Usage: sentry-axi releases compare <baseline-version> <current-version> [flags]",
+      "       sentry-axi releases compare --latest [flags]",
+      "  --latest                        two newest dated releases in one project’s returned page",
       "Compare unresolved issues ranked by affected users in the same activity window.",
       "  --period <24h|7d|14d|30d|90d>  default 30d",
       "  --limit <1-100>                 default 10 per release",
       "  --organization <slug>  --region-url <url>  --project <slug> or --all-projects",
-      "  --preview                       show both searches locally",
+      "  --preview                       show both searches locally with explicit versions",
       "An issue missing from a sample may still exist in that release.",
     ].join("\n");
-  const flags = parseFlags(args, { boolean: ["all-projects", "preview"], suggestions: hint });
+  const flags = parseFlags(args, {
+    boolean: ["all-projects", "preview", "latest"],
+    suggestions: hint,
+  });
   for (const key of Object.keys(flags))
     if (!allowed.has(key)) throw usage(`unsupported flag: --${key}`, hint);
-  const [baseline, current] = flags.positionals;
-  if (
-    flags.positionals.length !== 2 ||
-    baseline === current ||
-    flags.positionals.includes("latest")
-  )
-    throw usage("Provide two distinct explicit release versions", hint);
+  const { latest, ...options } = flags;
+  if (latest && (flags.preview || flags.positionals.length))
+    throw usage(
+      "--latest cannot take explicit versions or preview locally. Use two explicit versions with --preview.",
+      hint,
+    );
+  if (latest && flags["all-projects"]) throw usage("--latest requires one project", hint);
   const limit = Number(flags.limit ?? 10);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100)
     throw usage("--limit must be an integer from 1 to 100", hint);
@@ -46,7 +52,7 @@ export async function compareReleases(args: string[], runtime: Runtime) {
   const common = await buildInput(
     spec,
     {
-      ...flags,
+      ...options,
       positionals: [],
       sort: "user",
       limit: String(limit),
@@ -56,7 +62,17 @@ export async function compareReleases(args: string[], runtime: Runtime) {
     hint,
   );
   if (!common.projectSlugOrId && !flags["all-projects"])
-    throw usage("Choose --project or explicitly use --all-projects", hint);
+    throw usage(
+      latest
+        ? "--latest requires one --project"
+        : "Choose --project or explicitly use --all-projects",
+      hint,
+    );
+  const selection = latest ? await latestReleases(common, runtime) : undefined;
+  const versions = selection?.versions ?? flags.positionals;
+  const [baseline, current] = versions;
+  if (versions.length !== 2 || baseline === current || versions.includes("latest"))
+    throw usage("Provide two distinct explicit release versions", hint);
   async function search(release: string) {
     const input = { ...common };
     await applyIssueSearch(input, { positionals: [], release }, hint, runtime.cwd);
@@ -123,6 +139,14 @@ export async function compareReleases(args: string[], runtime: Runtime) {
   return {
     baseline,
     current,
+    ...(selection
+      ? {
+          releaseListTruncated: selection.truncated,
+          selectedBy: "dateReleased on the returned project page",
+        }
+      : {}),
+    organization: common.organizationSlug,
+    project: common.projectSlugOrId ?? "all projects",
     period: before.period,
     limit,
     possiblyTruncated,
@@ -135,5 +159,36 @@ export async function compareReleases(args: string[], runtime: Runtime) {
       shellCommand(["search", "--first-release", current, ...scope]),
       shellCommand(["search", "--regressions", "--release", current, ...scope]),
     ],
+  };
+}
+
+async function latestReleases(scope: InputRecord, runtime: Runtime) {
+  const result = await callSentryTool(runtime, CATALOG.releases.list.tool, {
+    organizationSlug: scope.organizationSlug,
+    regionUrl: scope.regionUrl,
+    projectSlug: scope.projectSlugOrId,
+  });
+  const data = await formatToolResult(result, { command: "sentry-axi releases list", full: true });
+  if (typeof data === "string" || !Array.isArray(data.releases))
+    throw usage(
+      "--latest needs a structured release list. Provide explicit versions instead.",
+      hint,
+    );
+  // A creation timestamp may belong to a draft that has never been released.
+  const dated = data.releases
+    .flatMap((row) => {
+      if (typeof row?.version !== "string" || typeof row.dateReleased !== "string") return [];
+      const time = Date.parse(row.dateReleased);
+      return Number.isFinite(time) ? [{ version: row.version as string, time }] : [];
+    })
+    .sort((a, b) => b.time - a.time);
+  if (dated.length < 2 || dated[0].time === dated[1].time || dated[1].time === dated[2]?.time)
+    throw usage(
+      "Cannot choose two unambiguous release dates. Provide explicit versions instead.",
+      hint,
+    );
+  return {
+    versions: [dated[1].version, dated[0].version],
+    truncated: Boolean(data.hasMore || data.nextCursor),
   };
 }
