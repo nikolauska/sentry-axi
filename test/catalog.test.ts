@@ -633,3 +633,23 @@ test("changed searches use tracked paths from the Git root and preview without c
   await assert.rejects(run(["search", "--changed"], runtime), /More than 20 files/);
   assert.equal(calls.length, 1);
 });
+
+test("distinguishes current regression status from first release and release activity", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const runtime = fakeRuntime(cwd, [], []);
+  const cases: [string[], string][] = [
+    [["--regressions"], "is:regressed"],
+    [["--regressions", "--release", "app@2"], 'is:regressed release:"app@2"'],
+    [["--regressions", "checkout"], "is:regressed checkout"],
+    [["--first-release", "app@2"], 'is:unresolved firstRelease:"app@2"'],
+  ];
+  for (const [args, query] of cases) {
+    const result = (await run(["search", "--preview", ...args], runtime)) as InputRecord;
+    assert.equal(result.query, query);
+  }
+  await assert.rejects(
+    run(["search", "--first-release", 'bad"quote'], runtime),
+    /invalid --first-release/,
+  );
+});

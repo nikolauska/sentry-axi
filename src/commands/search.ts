@@ -4,9 +4,17 @@ import { promisify } from "node:util";
 import { usage } from "../args.ts";
 import type { InputRecord, ParsedFlags } from "../types.ts";
 
-export const issueSwitches = ["new", "most-users", "unhandled", "changed", "preview"];
+export const issueSwitches = [
+  "new",
+  "regressions",
+  "most-users",
+  "unhandled",
+  "changed",
+  "preview",
+];
 export const issueFilters = {
   release: "release",
+  "first-release": "firstRelease",
   file: "stack.filename",
   function: "stack.function",
 };
@@ -25,6 +33,7 @@ export async function applyIssueSearch(
   cwd: string,
 ) {
   const filters: string[] = [];
+  if (flags.regressions) filters.push("is:regressed");
   if (flags.new) {
     input.period ??= "24h";
     filters.push(`age:-${input.period}`);
@@ -63,7 +72,9 @@ export async function applyIssueSearch(
   if (filters.length)
     input.query = input.query
       ? [...filters, input.query].join(" ")
-      : ["is:unresolved", ...filters].join(" ");
+      : flags.regressions
+        ? filters.join(" ")
+        : ["is:unresolved", ...filters].join(" ");
 }
 
 const git = promisify(execFile);

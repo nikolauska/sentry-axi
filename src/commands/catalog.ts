@@ -167,6 +167,8 @@ function actionHelp(group: string, action: string, spec: CatalogSpec): string {
       ["--preview", "show local search arguments without contacting Sentry"],
       ["--most-users", "sort by affected users"],
       ["--unhandled", "require an unhandled error"],
+      ["--regressions", "issues Sentry currently marks as regressed"],
+      ["--first-release <version>", "issues first seen in this release"],
       ["--release <version>", "match a release"],
       ["--file <path>", "match a repository-relative stack filename"],
       ["--function <name>", "match a stack function"],
