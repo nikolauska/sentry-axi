@@ -25,6 +25,8 @@ for (const [group, actions] of Object.entries(CATALOG)) {
 }
 
 interface FormatOptions {
+  appOnly?: boolean;
+  frameLimit?: number;
   issueDetails?: boolean;
   binaryRequired?: boolean;
   output?: string;
@@ -71,6 +73,7 @@ export async function formatToolResult(
     await writeFile(options.output as string, Buffer.from(binary[0].data, "base64"));
 
   let data = extractData(result);
+  if (options.appOnly || options.frameLimit !== undefined) data = stackFrames(data, options);
   let detailSelection = false;
   if (options.issueDetails && options.select && !Array.isArray(data)) {
     const fields = issueFields(data);
@@ -285,4 +288,33 @@ function asHelp(value: unknown): unknown[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function stackFrames(data: unknown, options: FormatOptions) {
+  const root = isRecord(data) ? data : {};
+  const thread = isRecord(root.thread) ? root.thread : {};
+  const stack = isRecord(thread.stacktrace)
+    ? thread.stacktrace
+    : isRecord(root.stacktrace)
+      ? root.stacktrace
+      : root;
+  const frames = stack.frames;
+  const hint = [
+    "Rerun issues stacktrace without --app-only or --frames to see the original response",
+  ];
+  if (!Array.isArray(frames) || !frames.every(isRecord))
+    throw usage("Stack filters require structured frames", hint);
+  // Sentry can omit the marker. File paths alone cannot reliably identify application code.
+  const unclassifiedFrames = frames.filter((frame) => typeof frame.inApp !== "boolean").length;
+  if (options.appOnly && frames.length && unclassifiedFrames === frames.length)
+    throw usage("Sentry supplied no application markers for these frames", hint);
+  const matching = options.appOnly ? frames.filter((frame) => frame.inApp === true) : frames;
+  return {
+    ...pick(root, ["issueId", "eventId", "platform"]),
+    ...(thread.id !== undefined ? { threadId: thread.id } : {}),
+    ...pick(stack, ["framesOmitted"]),
+    matchingFrames: matching.length,
+    unclassifiedFrames,
+    frames: matching.slice(0, options.frameLimit),
+  };
 }

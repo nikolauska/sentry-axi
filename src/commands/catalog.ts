@@ -23,11 +23,21 @@ export function catalogCommand(group: string) {
 
     const hint = [`Run \`sentry-axi ${group} ${action} --help\``];
     const booleans = [...spec.booleans.map(cliName), "help", "full", "all-projects"];
+    const stack = spec.tool === "get_event_stacktrace";
+    if (stack) booleans.push("app-only");
     const parsed = parseFlags(rest, {
       boolean: booleans,
       array: spec.arrays.map(cliName),
       suggestions: hint,
     });
+    const appOnly = stack && Boolean(parsed["app-only"]);
+    const frameLimit = stack && parsed.frames !== undefined ? Number(parsed.frames) : undefined;
+    if (frameLimit !== undefined && (!Number.isSafeInteger(frameLimit) || frameLimit < 1))
+      throw usage("--frames must be a positive integer", hint);
+    if (stack) {
+      delete parsed.frames;
+      delete parsed["app-only"];
+    }
     const input = await buildInput(spec, parsed, runtime, hint);
     const result = await callSentryTool(runtime, spec.tool, input);
     const limit = effectiveLimit(spec, input, runtime);
@@ -40,7 +50,9 @@ export function catalogCommand(group: string) {
       binaryRequired: spec.binary,
       issueDetails: spec.tool === "get_issue_details",
       // Sentry names every list tool find_* or search_*; only those get compact rows.
-      list: /^(find|search)_/.test(spec.tool),
+      list: /^(find|search)_/.test(spec.tool) || appOnly || frameLimit !== undefined,
+      appOnly,
+      frameLimit,
       limit,
       moreCommand: spec.params.includes("limit")
         ? `${commandText(group, action, withoutFlag(rest, "limit"))} --limit ${limit === undefined ? "<n>" : limit * 2}`
@@ -143,8 +155,18 @@ function actionHelp(group: string, action: string, spec: CatalogSpec): string {
     rows.push(["--all-projects", "search every project instead of the repository default"]);
   if (spec.binary)
     rows.push(["--output <path>", "required; file that receives the binary content"]);
+  if (spec.tool === "get_event_stacktrace")
+    rows.push(
+      ["--app-only", "keep structured frames marked as application code"],
+      ["--frames <integer>", "keep the first N matching frames in server order"],
+    );
   rows.push(
-    ["--select <fields>", "comma-separated fields to keep from structured results"],
+    [
+      "--select <fields>",
+      spec.tool === "get_issue_details"
+        ? "keep issue fields from structured data or labeled markdown"
+        : "comma-separated fields to keep from structured results",
+    ],
     ["--full", "show complete values and every field"],
   );
   if (spec.tool === "get_issue_details")

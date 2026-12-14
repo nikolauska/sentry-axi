@@ -452,3 +452,67 @@ test("labeled markdown fields are selectable before truncation and fenced exampl
     /field not found/,
   );
 });
+
+test("stack filters select marked application frames before limiting and stay local", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const frames = [
+    { filename: "system", inApp: false },
+    { filename: "unknown" },
+    { filename: "main", inApp: true, lineNo: 42, vars: { private: "hidden" } },
+    { filename: "other", inApp: true },
+  ];
+  for (const payload of [
+    { thread: { id: 5, stacktrace: { frames } } },
+    { stacktrace: { frames } },
+    { frames },
+  ]) {
+    const calls: Call[] = [];
+    const runtime = fakeRuntime(cwd, calls, [], {
+      structuredContent: { eventId: "abc", ...payload },
+    });
+    const output = (await run(
+      ["issues", "stacktrace", "APP-1", "--app-only", "--frames", "1"],
+      runtime,
+    )) as InputRecord;
+    assert.deepEqual(output.frames, [{ filename: "main", inApp: true, lineNo: 42 }]);
+    assert.equal(output.eventId, "abc");
+    assert.equal(output.matchingFrames, 2);
+    assert.equal(output.unclassifiedFrames, 1);
+    assert.deepEqual(calls, [
+      [
+        "get_event_stacktrace",
+        { issueId: "APP-1", organizationSlug: "acme", regionUrl: "https://us.sentry.io" },
+      ],
+    ]);
+    const selected = (await run(
+      ["issues", "stacktrace", "APP-1", "--app-only", "--select", "filename"],
+      runtime,
+    )) as InputRecord;
+    assert.deepEqual(selected.frames, [{ filename: "main" }, { filename: "other" }]);
+  }
+});
+
+test("stack filters fail clearly on unsupported data and reject invalid limits before lookup", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const calls: Call[] = [];
+  const runtime = fakeRuntime(cwd, calls, []);
+  for (const limit of ["0", "-1", "1.2", "NaN"])
+    await assert.rejects(
+      run(["issues", "stacktrace", "APP-1", "--frames", limit], runtime),
+      /positive integer/,
+    );
+  assert.equal(calls.length, 0);
+  await assert.rejects(
+    run(["issues", "stacktrace", "APP-1", "--app-only"], runtime),
+    /structured frames/,
+  );
+  const unknown = fakeRuntime(cwd, [], [], {
+    structuredContent: { frames: [{ filename: "app.ts" }] },
+  });
+  await assert.rejects(
+    run(["issues", "stacktrace", "APP-1", "--app-only"], unknown),
+    /application markers/,
+  );
+});
