@@ -653,3 +653,88 @@ test("distinguishes current regression status from first release and release act
     /invalid --first-release/,
   );
 });
+
+test("release comparison separates capped samples by issue ID and reports current regression status", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const calls: Call[] = [];
+  const runtime = fakeRuntime(cwd, calls, ["search_issues"]);
+  runtime.client.callTool = async (name, args) => {
+    calls.push([name, args]);
+    const issues =
+      calls.length === 1
+        ? [
+            { shortId: "WEB-1", title: "old" },
+            { shortId: "WEB-2", title: "same" },
+          ]
+        : [
+            { shortId: "WEB-3", title: "same" },
+            { shortId: "WEB-2", title: "renamed", substatus: "regressed" },
+          ];
+    return { structuredContent: { issues } };
+  };
+  const output = (await run(
+    ["releases", "compare", "1.0", "2.0", "--period", "7d", "--limit", "2"],
+    runtime,
+  )) as InputRecord;
+  assert.deepEqual(
+    calls,
+    ["1.0", "2.0"].map((version) => [
+      "search_issues",
+      {
+        organizationSlug: "acme",
+        projectSlugOrId: "web",
+        regionUrl: "https://us.sentry.io",
+        sort: "user",
+        query: `is:unresolved release:"${version}"`,
+        period: "7d",
+        limit: 2,
+      },
+    ]),
+  );
+  assert.deepEqual(output.currentOnly, [{ id: "WEB-3", title: "same" }]);
+  assert.deepEqual(output.both, [{ id: "WEB-2", title: "renamed", substatus: "regressed" }]);
+  assert.deepEqual(output.baselineOnly, [{ id: "WEB-1", title: "old" }]);
+  assert.deepEqual(output.regressedInCurrentSample, ["WEB-2"]);
+  assert.deepEqual(output.possiblyTruncated, ["1.0", "2.0"]);
+  assert.match(JSON.stringify(output.help), /search --first-release 2.0/);
+});
+
+test("release comparison validates both targets before lookup and never treats malformed data as empty", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const calls: Call[] = [];
+  const runtime = fakeRuntime(cwd, calls, ["search_issues"]);
+  for (const args of [
+    ["1"],
+    ["1", "1"],
+    ["1", 'bad"'],
+    ["1", "2", "--limit", "101"],
+    ["1", "2", "--file", "foo"],
+  ])
+    await assert.rejects(
+      run(["releases", "compare", ...args], runtime),
+      /version|invalid|limit|flag/,
+    );
+  assert.equal(calls.length, 0);
+  await assert.rejects(run(["releases", "compare", "1", "2"], runtime), /structured issue/);
+  assert.equal(calls.length, 1);
+  assert.match(String(await run(["releases", "--help"], runtime)), /compare/);
+});
+
+test("release previews require deliberate project scope and do not call Sentry", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "sentry-compare-"));
+  t.after(() => rm(cwd, { recursive: true }));
+  const runtime = fakeRuntime(cwd, [], []);
+  runtime.client.listTools = async () => {
+    throw new Error("unexpected lookup");
+  };
+  const args = ["releases", "compare", "1", "2", "--organization", "acme", "--preview"];
+  await assert.rejects(run(args, runtime), /--project/);
+  const output = (await run([...args, "--all-projects"], runtime)) as InputRecord;
+  assert.equal((output.current as InputRecord).period, "30d");
+  runtime.mcpUrl += "/acme/mobile";
+  await assert.rejects(run([...args, "--project", "web"], runtime), /constraint/);
+  const scoped = (await run(args, runtime)) as InputRecord;
+  assert.equal((scoped.baseline as InputRecord).projectSlugOrId, "mobile");
+});

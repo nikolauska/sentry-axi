@@ -97,3 +97,9 @@ Run `sentry-axi search --changed --preview` to see the query for tracked changes
 Remove `--preview` to search Sentry once for any of the listed stack filenames. Only repository-relative paths from Git go into the query. Source contents and commit messages stay local. The command stops if the list is empty, contains unsupported characters, or exceeds 20 files. Use `--file` for one path in a larger change. A filename match alone does not establish that the change caused the issue.
 
 Use `sentry-axi search --regressions --release app@2` to find issues currently marked as regressed that also occurred in `app@2`. This does not establish which release caused the regression. Use `sentry-axi search --first-release app@2` for unresolved issues first seen in that version.
+
+## Compare two releases
+
+Run `sentry-axi releases compare app@1 app@2 --period 7d --limit 20` to compare two samples of unresolved issues ranked by affected users. The first version is the baseline. Both searches use the same project and activity window. The defaults are 30 days and 10 issues per version. Add `--preview` to inspect both requests locally.
+
+The comparison groups issue IDs by which samples returned them and lists issues currently marked as regressed in the second sample. `possiblyTruncated` flags versions whose results may have more rows. An issue missing from a sample may have fallen below the limit, had no activity in the window, or changed status. Use the suggested searches to check first-release matches and current regressions. The comparison needs structured issue results.

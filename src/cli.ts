@@ -12,7 +12,8 @@ import type { AxiCliCommand } from "axi-sdk-js";
 
 import { usage } from "./args.ts";
 import { authCommand, authHelp } from "./commands/auth.ts";
-import { catalogCommand } from "./commands/catalog.ts";
+import { compareReleases } from "./commands/compare.ts";
+import { catalogCommand, groupActions } from "./commands/catalog.ts";
 import { homeCommand } from "./commands/home.ts";
 import { initCommand, initHelp } from "./commands/init.ts";
 import { investigateCommand } from "./commands/investigate.ts";
@@ -35,6 +36,10 @@ const COMMANDS: Record<string, RuntimeCommand> = {
   init: initCommand,
   setup: setupCommand,
   ...Object.fromEntries(Object.keys(CATALOG).map((group) => [group, catalogCommand(group)])),
+  releases: ([action, ...args], runtime) =>
+    action === "compare"
+      ? compareReleases(args, runtime)
+      : catalogCommand("releases")(action ? [action, ...args] : [], runtime),
 };
 
 export async function run(args: string[], runtime: Runtime): Promise<Renderable> {
@@ -77,9 +82,9 @@ export async function main(args: string[], context: MainContext): Promise<void> 
 // output conventions, and safety rules must live in this text.
 export function topHelp() {
   const groups: Array<[string, string]> = [
-    ...Object.entries(CATALOG).map(([group, actions]): [string, string] => [
+    ...Object.keys(CATALOG).map((group): [string, string] => [
       group,
-      Object.keys(actions).join(", "),
+      groupActions(group).join(", "),
     ]),
     ["search", "search issues, with examples in sentry-axi search --help"],
     ["investigate", "inspect one issue, its event stack and release distribution"],

@@ -134,8 +134,14 @@ function guideIssueSearch(
   return { ...output, help: [...(Array.isArray(output.help) ? output.help : []), ...hints] };
 }
 
-function groupHelp(group: string): string {
+export function groupActions(group: string) {
   const actions = Object.keys(CATALOG[group] ?? {});
+  if (group === "releases") actions.push("compare");
+  return actions;
+}
+
+function groupHelp(group: string): string {
+  const actions = groupActions(group);
   return [
     "Usage:",
     `  sentry-axi ${group} <action> [flags]`,
