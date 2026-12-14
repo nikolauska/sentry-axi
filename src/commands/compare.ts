@@ -24,7 +24,7 @@ export async function compareReleases(args: string[], runtime: Runtime) {
     return [
       "Usage: sentry-axi releases compare <baseline-version> <current-version> [flags]",
       "       sentry-axi releases compare --latest [flags]",
-      "  --latest                        two newest dated releases in one project’s returned page",
+      "  --latest                        rank one project page by dateReleased, then firstEvent or dateCreated if needed",
       "Compare unresolved issues ranked by affected users in the same activity window.",
       "  --period <24h|7d|14d|30d|90d>  default 30d",
       "  --limit <1-100>                 default 10 per release",
@@ -142,7 +142,7 @@ export async function compareReleases(args: string[], runtime: Runtime) {
     ...(selection
       ? {
           releaseListTruncated: selection.truncated,
-          selectedBy: "dateReleased on the returned project page",
+          selectedBy: `${selection.field} on the returned project page`,
         }
       : {}),
     organization: common.organizationSlug,
@@ -150,7 +150,11 @@ export async function compareReleases(args: string[], runtime: Runtime) {
     period: before.period,
     limit,
     possiblyTruncated,
-    note: "Only unresolved issues in the returned samples are compared. Regression status is current and does not identify the release that caused it.",
+    note:
+      "Only unresolved issues in the returned samples are compared. Regression status is current and does not identify the release that caused it." +
+      (selection && selection.field !== "dateReleased"
+        ? ` Fallback order uses ${selection.field}, which does not establish deployment time.`
+        : ""),
     currentOnly,
     both,
     baselineOnly,
@@ -174,21 +178,25 @@ async function latestReleases(scope: InputRecord, runtime: Runtime) {
       "--latest needs a structured release list. Provide explicit versions instead.",
       hint,
     );
-  // A creation timestamp may belong to a draft that has never been released.
-  const dated = data.releases
-    .flatMap((row) => {
-      if (typeof row?.version !== "string" || typeof row.dateReleased !== "string") return [];
-      const time = Date.parse(row.dateReleased);
-      return Number.isFinite(time) ? [{ version: row.version as string, time }] : [];
-    })
-    .sort((a, b) => b.time - a.time);
-  if (dated.length < 2 || dated[0].time === dated[1].time || dated[1].time === dated[2]?.time)
-    throw usage(
-      "Cannot choose two unambiguous release dates. Provide explicit versions instead.",
-      hint,
-    );
-  return {
-    versions: [dated[1].version, dated[0].version],
-    truncated: Boolean(data.hasMore || data.nextCursor),
-  };
+  // Rank the whole page on one clock. Mixing first events and release dates can reverse a pair.
+  for (const field of ["dateReleased", "firstEvent", "dateCreated"]) {
+    const dated = data.releases
+      .flatMap((row) => {
+        if (typeof row?.version !== "string" || typeof row[field] !== "string") return [];
+        const time = Date.parse(row[field]);
+        return Number.isFinite(time) ? [{ version: row.version as string, time }] : [];
+      })
+      .sort((a, b) => b.time - a.time);
+    if (dated.length < 2) continue;
+    if (dated[0].time === dated[1].time || dated[1].time === dated[2]?.time) break;
+    return {
+      field,
+      versions: [dated[1].version, dated[0].version],
+      truncated: Boolean(data.hasMore || data.nextCursor),
+    };
+  }
+  throw usage(
+    "Cannot choose two unambiguous release dates. Provide explicit versions instead.",
+    hint,
+  );
 }

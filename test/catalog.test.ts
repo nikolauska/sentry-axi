@@ -797,3 +797,42 @@ test("latest stops before issue searches when release dates are missing or tied"
     assert.equal(calls.length, 1);
   }
 });
+
+test("latest uses one labeled timestamp source when release dates are missing", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  for (const field of ["firstEvent", "dateCreated"]) {
+    const runtime = fakeRuntime(cwd, [], []);
+    runtime.client.callTool = async (name) => ({
+      structuredContent:
+        name === "find_releases"
+          ? {
+              hasMore: true,
+              releases: [
+                { version: "draft", dateCreated: "2026-04-01", dateReleased: null },
+                {
+                  version: "old",
+                  dateReleased: "2026-05-01",
+                  dateCreated: "2026-01-01",
+                  [field]: "2026-01-01",
+                },
+                {
+                  version: "active",
+                  dateReleased: null,
+                  dateCreated: "2026-02-01",
+                  [field]: "2026-02-01",
+                },
+              ],
+            }
+          : { issues: [] },
+    });
+    const result = (await run(["releases", "compare", "--latest"], runtime)) as InputRecord;
+    assert.equal(result.selectedBy, field + " on the returned project page");
+    assert.equal(result.releaseListTruncated, true);
+    assert.deepEqual(
+      [result.baseline, result.current],
+      field === "firstEvent" ? ["old", "active"] : ["active", "draft"],
+    );
+    assert.match(String(result.note), /fallback/i);
+  }
+});
