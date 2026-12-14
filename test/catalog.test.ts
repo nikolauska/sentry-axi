@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -534,11 +535,11 @@ test("issue presets compile into scoped Sentry queries without changing raw sear
     ],
     [
       ["--query", "is:resolved", "--function", "refreshSession"],
-      { query: 'is:resolved stack.function:"refreshSession"' },
+      { query: 'stack.function:"refreshSession" is:resolved' },
     ],
     [
       ["login", "--file", "./src/login page.ts"],
-      { query: 'login stack.filename:"src/login page.ts"' },
+      { query: 'stack.filename:"src/login page.ts" login' },
     ],
     [["--most-users"], { sort: "user" }],
     [["login"], { query: "login" }],
@@ -574,4 +575,61 @@ test("rejects conflicting presets and unsafe filter values before querying", asy
     await assert.rejects(run(["issues", "search", ...args], runtime), /conflicts|invalid/);
   }
   assert.equal(calls.length, 0);
+});
+
+test("changed searches use tracked paths from the Git root and preview without contacting Sentry", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "sentry-axi-git-"));
+  t.after(() => rm(cwd, { recursive: true }));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd });
+  git("init", "-q");
+  await mkdir(join(cwd, "src"));
+  await writeFile(
+    join(cwd, ".sentry-project"),
+    JSON.stringify({ organization: "acme", project: "web" }),
+  );
+  await writeFile(join(cwd, "src", "index.ts"), "original");
+  git("add", "src");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.com",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-qm",
+    "fixture",
+  );
+  const calls: Call[] = [];
+  const runtime = fakeRuntime(join(cwd, "src"), calls, ["search_issues"]);
+  runtime.client.listTools = async () => {
+    throw new Error("unexpected network call");
+  };
+  await assert.rejects(run(["search", "--changed"], runtime), /No tracked changes/);
+  await writeFile(join(cwd, "src", "index.ts"), "private source");
+  await writeFile(join(cwd, "login page.ts"), "private source");
+  git("add", "login page.ts");
+  await writeFile(join(cwd, "secret.env"), "private");
+  const expected = {
+    organizationSlug: "acme",
+    projectSlugOrId: "web",
+    query: 'is:unresolved stack.filename:["login page.ts","src/index.ts"]',
+  };
+  const preview = await run(["search", "--changed", "--preview"], runtime);
+  assert.deepEqual(preview, { ...expected, regionUrl: undefined });
+  await assert.rejects(run(["search", "--changed", "--file", "index.ts"], runtime), /conflicts/);
+  assert.equal(calls.length, 0);
+  runtime.client.listTools = async () => [{ name: "search_issues" }];
+  await run(["search", "--changed"], runtime);
+  assert.deepEqual(calls, [["search_issues", { ...expected, regionUrl: undefined }]]);
+  const commit = (await run(["search", "--commit", "HEAD", "--preview"], runtime)) as InputRecord;
+  assert.equal(commit.query, 'is:unresolved stack.filename:"src/index.ts"');
+  await assert.rejects(
+    run(["search", "--commit", "--help-invalid"], runtime),
+    /Could not read Git paths/,
+  );
+  for (let i = 0; i < 19; i++) await writeFile(join(cwd, "src", i + ".ts"), "");
+  git("add", "src");
+  await assert.rejects(run(["search", "--changed"], runtime), /More than 20 files/);
+  assert.equal(calls.length, 1);
 });

@@ -42,6 +42,7 @@ export function catalogCommand(group: string) {
       delete parsed["app-only"];
     }
     const input = await buildInput(spec, parsed, runtime, hint);
+    if (spec.tool === "search_issues" && parsed.preview) return input;
     const result = await callSentryTool(runtime, spec.tool, input);
     const limit = effectiveLimit(spec, input, runtime);
     const output = await formatToolResult(result, {
@@ -161,6 +162,9 @@ function actionHelp(group: string, action: string, spec: CatalogSpec): string {
   if (spec.tool === "search_issues")
     rows.push(
       ["--new", "first seen within --period (defaults to 24h), newest first unless sorted"],
+      ["--changed", "search up to 20 tracked paths changed since HEAD"],
+      ["--commit <ref>", "search paths changed by one commit against its first parent"],
+      ["--preview", "show local search arguments without contacting Sentry"],
       ["--most-users", "sort by affected users"],
       ["--unhandled", "require an unhandled error"],
       ["--release <version>", "match a release"],
@@ -234,7 +238,8 @@ export async function buildInput(
   const input: InputRecord = {};
   const allowed = new Set(spec.params.map(cliName));
   if (spec.tool === "search_issues")
-    for (const flag of [...issueSwitches, ...Object.keys(issueFilters)]) allowed.add(flag);
+    for (const flag of [...issueSwitches, "commit", ...Object.keys(issueFilters)])
+      allowed.add(flag);
   for (const key of Object.keys(parsed)) {
     if (key === "positionals" || GLOBAL_FLAGS.has(key)) continue;
     if (!allowed.has(key)) throw usage(`unknown flag: --${key}`, hint);
@@ -245,7 +250,7 @@ export async function buildInput(
     if (value !== undefined) input[param] = parseValue(param, value, spec, hint);
   }
   applyPositional(spec, parsed.positionals, input, hint);
-  if (spec.tool === "search_issues") applyIssueSearch(input, parsed, hint);
+  if (spec.tool === "search_issues") await applyIssueSearch(input, parsed, hint, runtime.cwd);
   await applyContextDefaults(spec, parsed, input, runtime, hint);
 
   if (spec.tool === "execute_sentry_tool" && typeof input.arguments === "string") {

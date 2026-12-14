@@ -90,4 +90,8 @@ Use `sentry-axi issues stacktrace APP-123 --app-only --frames 5 --select filenam
 
 Run `sentry-axi search --new --most-users` to find unresolved issues first seen in the last 24 hours ranked by affected users. Change the window with `--period 7d`. Without an explicit sort, `--new` sorts by first seen. Use `--unhandled` for unhandled errors and `--release app@1.2.3` for a specific version.
 
-Use `sentry-axi search --file src/auth/session.ts --function refreshSession` to match a stack filename and function. These are literal Sentry filters. They depend on the names recorded by the SDK and can miss renamed or bundled code. No source file is read. An explicit query such as `is:resolved` replaces the default `is:unresolved` before the filters are appended.
+Use `sentry-axi search --file src/auth/session.ts --function refreshSession` to match a stack filename and function. These are literal Sentry filters. They depend on the names recorded by the SDK and can miss renamed or bundled code. No source file is read. An explicit query such as `is:resolved` replaces the default `is:unresolved` when combined with filters.
+
+Run `sentry-axi search --changed --preview` to see the query for tracked changes since HEAD without contacting Sentry. This includes staged and unstaged changes and skips untracked files and submodules. Use `--commit HEAD` instead of `--changed` to inspect paths changed by the latest commit relative to its first parent.
+
+Remove `--preview` to search Sentry once for any of the listed stack filenames. Only repository-relative paths from Git go into the query. Source contents and commit messages stay local. The command stops if the list is empty, contains unsupported characters, or exceeds 20 files. Use `--file` for one path in a larger change. A filename match alone does not establish that the change caused the issue.
