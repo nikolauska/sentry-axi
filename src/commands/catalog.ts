@@ -96,7 +96,7 @@ function actionHelp(group: string, action: string, spec: CatalogSpec): string {
           "Investigation examples (search is shorthand for issues search)",
           '  sentry-axi search "unresolved errors" --sort user --period 24h',
           '  sentry-axi search "login failure" --sort new --limit 5',
-          "  sentry-axi issues view APP-123",
+          "  sentry-axi investigate APP-123",
           '  sentry-axi issues events APP-123 --query "release:1.2.3"',
           "  sentry-axi issues stacktrace APP-123 --event-id <event-id>",
           '  sentry-axi events search "login failure" --dataset logs --environment production',
@@ -120,7 +120,7 @@ function valueHint(param: string, spec: CatalogSpec): string {
   return " <value>";
 }
 
-async function buildInput(
+export async function buildInput(
   spec: CatalogSpec,
   parsed: ParsedFlags,
   runtime: Runtime,
@@ -294,12 +294,11 @@ function withoutFlag(args: string[], name: string): string[] {
 
 // Suggested commands must survive copy-paste into a shell, so quote anything with spaces or metacharacters.
 function commandText(group: string, action: string, args: string[]): string {
-  return [
-    "sentry-axi",
-    group,
-    action,
-    ...args.filter((arg) => arg !== "--full").map(shellQuote),
-  ].join(" ");
+  return shellCommand([group, action, ...args]);
+}
+
+export function shellCommand(args: string[]): string {
+  return ["sentry-axi", ...args.filter((arg) => arg !== "--full").map(shellQuote)].join(" ");
 }
 
 function shellQuote(value: string): string {

@@ -15,6 +15,7 @@ import { authCommand, authHelp } from "./commands/auth.ts";
 import { catalogCommand } from "./commands/catalog.ts";
 import { homeCommand } from "./commands/home.ts";
 import { initCommand, initHelp } from "./commands/init.ts";
+import { investigateCommand } from "./commands/investigate.ts";
 import { CATALOG } from "./catalog.ts";
 import { resolveMcpUrl } from "./config.ts";
 import { SentryMcpClient } from "./mcp.ts";
@@ -28,6 +29,7 @@ const SETUP_ACTIONS = ["install", "status", "remove"];
 type RuntimeCommand = (args: string[], runtime: Runtime) => Renderable | Promise<Renderable>;
 
 const COMMANDS: Record<string, RuntimeCommand> = {
+  investigate: investigateCommand,
   search: (args, runtime) => catalogCommand("issues")(["search", ...args], runtime),
   auth: authCommand,
   init: initCommand,
@@ -80,6 +82,7 @@ export function topHelp() {
       Object.keys(actions).join(", "),
     ]),
     ["search", "search issues, with examples in sentry-axi search --help"],
+    ["investigate", "inspect one issue, its event stack and release distribution"],
     ["auth", "login, finish, logout, whoami"],
     ["init", "bind this Git repository to an organization and project"],
     ["setup", "hooks, hooks status, hooks remove"],

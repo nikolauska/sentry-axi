@@ -71,3 +71,11 @@ Every action documents its flags with `sentry-axi <group> <action> --help`.
 Errors include practical recovery suggestions, such as authenticating, selecting a valid repository scope, correcting a command, or inspecting a resource. Connection and server failures are summarized rather than echoing the raw response.
 
 Creating and updating Sentry data requires explicit user intent. If a mutation fails after it may have reached Sentry, the agent inspects the target before retrying rather than assuming the first attempt was rolled back.
+
+## Investigate an error
+
+Start with `sentry-axi search "login failure" --sort user --period 24h`. This is shorthand for `sentry-axi issues search` and uses the same repository defaults and flags.
+
+Run `sentry-axi investigate APP-123` with an issue ID to read the issue details and the distribution of releases across the issue. The command makes at most three Sentry tool calls. It requests a separate stack trace only when you pass `--event-id` or the structured details include an event ID. This keeps the stack tied to one occurrence. To choose another occurrence, run `sentry-axi issues events APP-123` and then `sentry-axi investigate APP-123 --event-id <event-id>`.
+
+If the issue lookup fails, the command stops. If an optional lookup fails, its section reports that it was unavailable and the other evidence stays visible.

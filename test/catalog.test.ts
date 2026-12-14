@@ -275,3 +275,64 @@ test("search uses issue defaults and links to occurrence and log searches", asyn
   assert.deepEqual(calls[0], calls[1]);
   assert.equal(calls[0][1].projectSlugOrId, "web");
 });
+
+test("investigate pins the stack to the detail event and keeps release counts issue-wide", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const calls: Call[] = [];
+  const runtime = fakeRuntime(cwd, calls, [
+    "get_issue_details",
+    "get_event_stacktrace",
+    "get_issue_tag_values",
+  ]);
+  runtime.client.callTool = async (name, args) => {
+    calls.push([name, args]);
+    if (name === "get_issue_details")
+      return { structuredContent: { eventId: "abc123", title: "Login" } };
+    if (name === "get_event_stacktrace")
+      return { content: [{ type: "text", text: "session.ts:42" }] };
+    return { isError: true, content: [{ type: "text", text: "unavailable" }] };
+  };
+  const output = (await run(
+    ["investigate", "APP-123", "--organization", "other"],
+    runtime,
+  )) as InputRecord;
+  const scope = {
+    organizationSlug: "other",
+    regionUrl: "https://us.sentry.io",
+    issueId: "APP-123",
+  };
+  assert.deepEqual(calls, [
+    ["get_issue_details", scope],
+    ["get_event_stacktrace", { ...scope, eventId: "abc123" }],
+    ["get_issue_tag_values", { ...scope, tagKey: "release" }],
+  ]);
+  assert.deepEqual(output.details, { eventId: "abc123", title: "Login" });
+  assert.equal(output.stacktrace, "session.ts:42");
+  assert.match(JSON.stringify(output.issueReleases), /unavailable/);
+});
+
+test("investigate respects explicit event IDs, fails fast and never guesses a markdown event", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const calls: Call[] = [];
+  const runtime = fakeRuntime(cwd, calls, []);
+  await assert.rejects(run(["investigate"], runtime), /issue-id/);
+  await assert.rejects(run(["investigate", "APP-123", "--output", "file"], runtime), /--output/);
+  assert.equal(calls.length, 0);
+  const output = (await run(["investigate", "APP-123"], runtime)) as InputRecord;
+  assert.equal(output.details, "ok");
+  assert.match(JSON.stringify(output.stacktrace), /--event-id/);
+  assert.equal(calls.length, 2);
+  await run(["investigate", "APP-123", "--event-id", "abc"], runtime);
+  assert.deepEqual(
+    calls.slice(2).map(([, input]) => input.eventId),
+    ["abc", "abc", undefined],
+  );
+  const failure = fakeRuntime(cwd, calls, [], {
+    isError: true,
+    content: [{ type: "text", text: "missing issue" }],
+  });
+  await assert.rejects(run(["investigate", "APP-123"], failure), /missing issue/);
+  assert.equal(calls.length, 6);
+});
