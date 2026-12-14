@@ -163,3 +163,15 @@ test("writes binary content and reports its path", async () => {
     await rm(directory, { recursive: true });
   }
 });
+
+test("conflicting markdown IDs stay unavailable and unrelated markdown stays plain text", async () => {
+  const text = ["Title: Crash", "Event ID: " + "a".repeat(32), "Event ID: " + "b".repeat(32)].join(
+    "\n",
+  );
+  const result = { content: [{ type: "text", text }] };
+  await assert.rejects(
+    formatToolResult(result, { issueDetails: true, select: "eventId" }),
+    /field not found/,
+  );
+  await assert.rejects(formatToolResult(result, { select: "title" }), /structured records/);
+});

@@ -38,6 +38,7 @@ export function catalogCommand(group: string) {
       select: stringValue(parsed.select),
       output: outputPath(parsed.output, runtime.cwd),
       binaryRequired: spec.binary,
+      issueDetails: spec.tool === "get_issue_details",
       // Sentry names every list tool find_* or search_*; only those get compact rows.
       list: /^(find|search)_/.test(spec.tool),
       limit,
@@ -146,6 +147,11 @@ function actionHelp(group: string, action: string, spec: CatalogSpec): string {
     ["--select <fields>", "comma-separated fields to keep from structured results"],
     ["--full", "show complete values and every field"],
   );
+  if (spec.tool === "get_issue_details")
+    rows.push([
+      "",
+      "Issue fields when available: title,status,culprit,firstSeen,lastSeen,occurrences,usersImpacted,eventId,traceId,release,environment",
+    ]);
   const width = Math.max(...rows.map(([flag]) => flag.length));
   return [
     "Usage:",

@@ -396,3 +396,59 @@ test("broadening scope is explicit and removes a conflicting project flag", asyn
     "sentry-axi issues search login --period 90d --all-projects",
   ]);
 });
+
+test("issue selection and investigation read nested event evidence even with unrelated lists", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const calls: Call[] = [];
+  const traceId = "a".repeat(32);
+  const runtime = fakeRuntime(cwd, calls, [], {
+    structuredContent: {
+      issue: { title: "Crash", status: "unresolved" },
+      externalIssues: [],
+      event: {
+        id: "event-1",
+        contexts: { trace: { trace_id: traceId } },
+        tags: [{ key: "release", value: "1.0" }],
+      },
+    },
+  });
+  assert.deepEqual(
+    await run(["issues", "view", "APP-1", "--select", "title,eventId,traceId,release"], runtime),
+    { title: "Crash", eventId: "event-1", traceId, release: "1.0" },
+  );
+  const result = (await run(["investigate", "APP-1"], runtime)) as InputRecord;
+  assert.equal(calls[2][1].eventId, "event-1");
+  assert.deepEqual(result.help, [
+    `sentry-axi traces view ${traceId} --organization acme --region-url https://us.sentry.io`,
+  ]);
+});
+
+test("labeled markdown fields are selectable before truncation and fenced examples are ignored", async (t) => {
+  const cwd = await repository();
+  t.after(() => rm(cwd, { recursive: true }));
+  const calls: Call[] = [];
+  const eventId = "b".repeat(32);
+  const body = [
+    "# Issue APP-1",
+    "**Title**: Payment error",
+    "**Status:** unresolved",
+    "~~~",
+    "**Event ID**: " + "a".repeat(32),
+    "~~~",
+    "x".repeat(6100),
+    "- **Event ID**: `" + eventId + "`",
+  ].join("\n");
+  const runtime = fakeRuntime(cwd, calls, [], { content: [{ type: "text", text: body }] });
+  assert.deepEqual(
+    await run(["issues", "view", "APP-1", "--select", "title,status,eventId"], runtime),
+    { title: "Payment error", status: "unresolved", eventId },
+  );
+  assert.equal(await run(["issues", "view", "APP-1", "--full"], runtime), body);
+  await run(["investigate", "APP-1"], runtime);
+  assert.equal(calls[3][1].eventId, eventId);
+  await assert.rejects(
+    run(["issues", "view", "APP-1", "--select", "release"], runtime),
+    /field not found/,
+  );
+});

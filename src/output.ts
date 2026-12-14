@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { AxiError } from "axi-sdk-js";
 
 import { extractData, extractText } from "./lib/mcp-tools.ts";
+import { issueFields } from "./issue.ts";
 import { usage } from "./args.ts";
 import { CATALOG } from "./catalog.ts";
 import type { McpResult, Renderable } from "./types.ts";
@@ -24,6 +25,7 @@ for (const [group, actions] of Object.entries(CATALOG)) {
 }
 
 interface FormatOptions {
+  issueDetails?: boolean;
   binaryRequired?: boolean;
   output?: string;
   select?: string;
@@ -68,7 +70,15 @@ export async function formatToolResult(
   if (binary.length === 1)
     await writeFile(options.output as string, Buffer.from(binary[0].data, "base64"));
 
-  const data = extractData(result);
+  let data = extractData(result);
+  let detailSelection = false;
+  if (options.issueDetails && options.select && !Array.isArray(data)) {
+    const fields = issueFields(data);
+    if (Object.keys(fields).length) {
+      data = fields;
+      detailSelection = true;
+    }
+  }
   // Sentry answers most detail tools in markdown; printing it verbatim avoids escaping every
   // newline and quote into a single TOON string.
   if (typeof data === "string" && binary.length === 0) {
@@ -84,9 +94,11 @@ export async function formatToolResult(
       ? { ...data }
       : { result: data };
   // Sentry list tools return `{ <resources>: [...], hasMore }`, so any array of records is a row set.
-  const listKeys = Object.keys(output).filter(
-    (key) => Array.isArray(output[key]) && (output[key] as unknown[]).every(isRecord),
-  );
+  const listKeys = detailSelection
+    ? []
+    : Object.keys(output).filter(
+        (key) => Array.isArray(output[key]) && (output[key] as unknown[]).every(isRecord),
+      );
   const help = paginationHelp(output, listKeys, options);
   if (Array.isArray(data) && options.limit !== undefined && data.length >= options.limit)
     output.count = `${data.length} returned; limit ${options.limit} reached, more may exist`;

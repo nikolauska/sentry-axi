@@ -1,6 +1,7 @@
 import { parseFlags, usage } from "../args.ts";
 import { CATALOG } from "../catalog.ts";
-import { callSentryTool } from "../lib/mcp-tools.ts";
+import { issueFields } from "../issue.ts";
+import { callSentryTool, extractData } from "../lib/mcp-tools.ts";
 import { formatToolResult } from "../output.ts";
 import type { InputRecord, Runtime } from "../types.ts";
 import { buildInput, shellCommand } from "./catalog.ts";
@@ -26,13 +27,11 @@ export async function investigateCommand(args: string[], runtime: Runtime) {
   );
   const { eventId, ...issue } = input;
   const command = shellCommand(["investigate", ...args]);
-  async function read(action: string, params: InputRecord) {
-    const result = await callSentryTool(runtime, CATALOG.issues[action].tool, params);
-    return formatToolResult(result, { command, full: Boolean(flags.full) });
-  }
+  const options = { command, full: Boolean(flags.full) };
   async function optional(action: string, params: InputRecord) {
     try {
-      return await read(action, params);
+      const result = await callSentryTool(runtime, CATALOG.issues[action].tool, params);
+      return await formatToolResult(result, options);
     } catch {
       runtime.signal?.throwIfAborted();
       // Keep the successful evidence without exposing raw transport errors.
@@ -42,9 +41,11 @@ export async function investigateCommand(args: string[], runtime: Runtime) {
       };
     }
   }
-  const details = await read("view", input);
+  const result = await callSentryTool(runtime, CATALOG.issues.view.tool, input);
+  const details = await formatToolResult(result, options);
+  const fields = issueFields(extractData(result));
   // A second unpinned request could return a newer occurrence with a different stack.
-  const selected = eventId ?? (typeof details === "object" ? details.eventId : undefined);
+  const selected = eventId ?? fields.eventId;
   const stacktrace =
     typeof selected === "string" && selected
       ? await optional("stacktrace", { ...issue, eventId: selected })
@@ -53,5 +54,19 @@ export async function investigateCommand(args: string[], runtime: Runtime) {
           help: "Choose an occurrence with issues events and rerun with --event-id",
         };
   const issueReleases = await optional("tags", { ...issue, tagKey: "release" });
-  return { details, stacktrace, issueReleases };
+  const trace = fields.traceId;
+  const help =
+    typeof trace === "string" && /^[a-f0-9]{32}$/i.test(trace)
+      ? [
+          shellCommand([
+            "traces",
+            "view",
+            trace,
+            "--organization",
+            String(issue.organizationSlug),
+            ...(issue.regionUrl ? ["--region-url", String(issue.regionUrl)] : []),
+          ]),
+        ]
+      : [];
+  return { details, stacktrace, issueReleases, ...(help.length ? { help } : {}) };
 }
